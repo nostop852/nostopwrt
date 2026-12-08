@@ -1,5 +1,14 @@
 #!/bin/sh
 
+if [ -z "$(uci -q get pptpd.pptpd.remotedns)" ]; then
+	uci -q batch <<-EOF >/dev/null
+		set pptpd.pptpd=service
+		set pptpd.pptpd.remotedns='192.168.0.1'
+		set pptpd.pptpd.logwtmp='0'
+		commit pptpd
+	EOF
+fi
+
 uci -q batch <<-EOF >/dev/null
 	delete firewall.pptpd
 	set firewall.pptpd=include

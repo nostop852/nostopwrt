@@ -1,5 +1,13 @@
 #!/bin/sh
 
+if ! uci -q get socat.global >/dev/null; then
+	uci -q batch <<-EOF >/dev/null
+		set socat.global=global
+		set socat.global.enable='0'
+		commit socat
+	EOF
+fi
+
 uci -q batch <<-EOF >/dev/null
 	delete firewall.socat
 	set firewall.socat=include

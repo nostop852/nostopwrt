@@ -16,9 +16,9 @@ This repository provides an automated customization and pre-build script for bui
 ## Overview
 
 1. **Parameterized Base Source**: Reads the target OpenWrt release from `--version <x.y.z>`, `OPENWRT_VERSION` env var, or `OPENWRT_VERSION` file in the repository root.
-2. **Included Packages & Apps**: Bundles `vlmcsd`, `ipv6-helper`, `adbyby`, `luci-theme-argon`, `luci-app-turboacc` (via `turboacc`), updated `golang`, and custom `luci-app-*` modules from public repositories, with menu placement and display adjustments.
-3. **Seed `.config` & Persistent `dl/` Cache**: Automatically applies `configs/x86_64.seed` (running `make defconfig` with `dnsmasq` disabled to prevent `dnsmasq-full` clashes) and links `$HOME/openwrt/dl` to `$HOME/openwrt_dl` (`OPENWRT_DL_DIR`) so source tarballs persist across rebuilds.
-4. **Runtime Compatibility Patch**: Comments out `select PACKAGE_cgroupfs-mount` in `feeds/packages/utils/dockerd/Config.in` and sets the default hostname to `NostopWrt` in `package/base-files/files/bin/config_generate`. (Review or comment out the `dockerd` patch if not needed in your environment.)
+2. **Included Packages & Apps**: Bundles `vlmcsd`, `ipv6-helper`, `adbyby`, `luci-theme-argon`, and custom `luci-app-*` modules from public repositories, with menu placement and display adjustments. On `openwrt-25.12`, native `golang` (`1.26`+) is retained, `luci-app-turboacc` is excluded due to Kernel 6.12 incompatibility, and `luci-app-adbyby-plus` / `luci-app-zerotier` are disabled in `configs/x86_64.seed`.
+3. **Seed `.config` & Persistent `dl/` Cache**: Automatically applies `configs/x86_64.seed` (running `make defconfig`) and links `$HOME/openwrt/dl` to `$HOME/openwrt_dl` (`OPENWRT_DL_DIR`) so source tarballs persist across rebuilds.
+4. **Runtime Compatibility Patch**: Sets the default hostname to `NostopWrt` in `package/base-files/files/bin/config_generate` (and comments out `select PACKAGE_cgroupfs-mount` in `dockerd/Config.in` when present).
 5. **Configuration & Build**: After running `openwrt_custom_build.sh` in an interactive terminal, `make menuconfig` launches automatically so you can adjust your target/packages, save `.config`, and run `make`.
 
 ---
@@ -66,7 +66,7 @@ The build script and repository workflow were audited, tested end-to-end, and en
 2. **Resilient Cross-Version `vermagic` & `kmods` Feed Fetching**
    - Fixed silent failures when `downloads.openwrt.org` returns HTTP `503` (Varnish backend unavailable), which previously produced an empty `vermagic` file and caused OpenWrt to fall back to `unknown`.
    - Added `curl -fsSL` timeouts, automatic fallback from `downloads.openwrt.org` to `archive.openwrt.org`, and compatible manifest `kernel` parsing for both `23.05` (`<kver>-<abi>-<hash>`) and `24.10+` (`<kver>~<hash>-r<abi>`).
-   - Updated `files/etc/opkg/customfeeds.conf` generation to dynamically use the verified base URL and full `kernel_abi` path.
+   - Updated `files/etc/apk/repositories.d/customfeeds.list` (for `apk` in `25.12+`) or `files/etc/opkg/customfeeds.conf` (for `opkg`) generation to dynamically use the verified base URL and full `kernel_abi` path.
 
 3. **Fixed `dockerd` `Config.in` Patch**
    - Fixed the `sed` pattern in `openwrt_custom_build.sh` from `^select PACKAGE_cgroupfs-mount` to `^[[:space:]]*select PACKAGE_cgroupfs-mount` so the tab-indented line in `feeds/packages/utils/dockerd/Config.in` is reliably commented out.
