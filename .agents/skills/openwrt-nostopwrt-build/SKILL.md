@@ -21,7 +21,8 @@ OpenWrt from [openwrt_custom_build.sh](../../../openwrt_custom_build.sh).
 - Target version resolution order: `--version <x.y.z>` > `OPENWRT_VERSION` env var > `OPENWRT_VERSION` file in the repository root.
 - The script clones the target OpenWrt tag into `$HOME/openwrt` (`OPENWRT_DIR`, removing any previous `$HOME/openwrt`), links `$OPENWRT_DIR/dl` to `$HOME/openwrt_dl` (`OPENWRT_DL_DIR`) so cached tarballs survive rebuilds, copies local packages (`vlmcsd`, `ipv6-helper`, `adbyby`, `luci/*`) from `SCRIPT_DIR`, and applies `configs/x86_64.seed` + `make defconfig` (unless `--no-seed-config` is passed).
 - **Manifest & `vermagic` resilience**: `downloads.openwrt.org` intermittently returns HTTP `503`. The script tries `downloads.openwrt.org` first and falls back to `archive.openwrt.org`, parsing both `23.05` (`<kver>-<abi>-<hash>`) and `24.10+` (`<kver>~<hash>-r<abi>`) manifest formats, and failing fast if `kernel_abi` or `vermagic` is empty.
-- **`dockerd` dependency patch**: `feeds/packages/utils/dockerd/Config.in` indents `select PACKAGE_cgroupfs-mount` with a leading tab. Any `sed` rule must match `^[[:space:]]*select PACKAGE_cgroupfs-mount`.
+- In `openwrt-25.12`: native `golang` is kept, `luci-app-turboacc` is excluded, `luci-app-adbyby-plus` & `luci-app-zerotier` are disabled in `configs/x86_64.seed`, and `customfeeds` writes `/etc/apk/repositories.d/customfeeds.list` pointing to `packages.adb`.
+- **`dockerd` dependency patch**: `feeds/packages/utils/dockerd/Config.in` is patched only if `select PACKAGE_cgroupfs-mount` is present (removed upstream in `25.12`).
 
 ## 2. `.config` Preparation & Package Conflicts
 
@@ -44,7 +45,7 @@ OpenWrt from [openwrt_custom_build.sh](../../../openwrt_custom_build.sh).
 ## 4. Parallel Compilation (`make -jN`) & FD Leak Fix
 
 - Agent/daemon shells may pass extra open file descriptors (`FD 3..10`) without `FD_CLOEXEC`. GNU Make 4.3 then allocates `--jobserver-auth=7,9`, and OpenWrt's top-level `Makefile` (`8>&1 9>&2`) clobbers `FD 9`, silently forcing a single-threaded `-j1` build.
-- **Always close FDs > 2 before invoking parallel `make`**:
+- **Always close FDs > 2 before invoking parallel `make` or `make download`**:
   ```bash
   cd "$HOME/openwrt" && bash -c '
     for fd in /proc/$$/fd/*; do
@@ -58,21 +59,21 @@ OpenWrt from [openwrt_custom_build.sh](../../../openwrt_custom_build.sh).
 
 ## 5. Fast Incremental Rebuild (Kernel / `vermagic` / `files/`)
 
-When updating `vermagic`, `files/etc/opkg/customfeeds.conf`, or kernel patches without needing a full toolchain rebuild:
+When updating `vermagic`, `files/etc/apk/repositories.d/customfeeds.list` (`25.12+` `apk`), or kernel patches without needing a full toolchain rebuild:
 
 ```bash
 cd "$HOME/openwrt"
 rm -rf bin/ build_dir/target-x86_64_musl/root-x86/
 make target/linux/clean package/kernel/linux/clean \
   package/kernel/button-hotplug/clean package/kernel/gpio-button-hotplug/clean \
-  package/turboacc/nft-fullcone/clean package/base-files/clean
+  package/base-files/clean
 ```
 Then run parallel `make` with FDs > 2 closed.
 
 ## 6. Post-Build Verification Checklist
 
 1. **Kernel `vermagic`**: `grep "^kernel " "$HOME/openwrt/bin/targets/x86/64/"*.manifest` matches `$(cat "$HOME/openwrt/vermagic")` (and never `unknown`).
-2. **`kmods_custom` feed**: `$HOME/openwrt/build_dir/target-x86_64_musl/root-x86/etc/opkg/customfeeds.conf` includes the full `$kernel_abi` path.
-3. **`kmod-*` dependencies**: `grep -E "^(Package: kmod-|Depends: kernel)" "$HOME/openwrt/build_dir/target-x86_64_musl/root-x86/usr/lib/opkg/status"` matches the exact kernel ABI.
-4. **Hostname & `dockerd` patch**: `config_generate` in rootfs sets `hostname='NostopWrt'`, and `feeds/packages/utils/dockerd/Config.in` comments out `select PACKAGE_cgroupfs-mount`.
+2. **`kmods` custom feed (`apk`)**: `$HOME/openwrt/build_dir/target-x86_64_musl/root-x86/etc/apk/repositories.d/customfeeds.list` includes the full `$kernel_abi/packages.adb` path.
+3. **`kmod-*` dependencies (`apk`)**: Verify kernel ABI match in `$HOME/openwrt/build_dir/target-x86_64_musl/root-x86/lib/apk/db/installed` (e.g. `grep -E "^(P:kmod-|D:kernel)"`).
+4. **Hostname & exclusions**: `config_generate` in rootfs sets `hostname='NostopWrt'`; `luci-app-turboacc`, `luci-app-adbyby-plus`, and `luci-app-zerotier` are absent from the built manifest.
 5. **Images**: Verify `.img.gz` outputs exist in `$HOME/openwrt/bin/targets/x86/64/`.

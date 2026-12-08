@@ -112,10 +112,17 @@ configure_custom_kmods_feed() {
     local base_url="$1"
     local ver="$2"
     local abi="$3"
-    mkdir -p files/etc/opkg
-    cat > files/etc/opkg/customfeeds.conf <<EOF
+    if grep -q "config USE_APK" Config.in config/Config-build.in 2>/dev/null; then
+        mkdir -p files/etc/apk/repositories.d
+        cat > files/etc/apk/repositories.d/customfeeds.list <<EOF
+${base_url}/releases/${ver}/targets/x86/64/kmods/${abi}/packages.adb
+EOF
+    else
+        mkdir -p files/etc/opkg
+        cat > files/etc/opkg/customfeeds.conf <<EOF
 src/gz kmods_custom ${base_url}/releases/${ver}/targets/x86/64/kmods/${abi}
 EOF
+    fi
 }
 
 retry_feeds_update() {
@@ -224,24 +231,11 @@ cp -r luci/* "$OPENWRT_DIR/feeds/luci/applications/"
 
 cd "$OPENWRT_DIR" || exit 1
 
-# Replace golang feed with kenzok8/golang
-rm -rf feeds/packages/lang/golang
-git clone https://github.com/kenzok8/golang feeds/packages/lang/golang || {
-    echo "Failed to clone kenzok8/golang, exiting script." >&2
-    exit 1
-}
-echo "Waiting for 2 seconds..."
-sleep 2
+# Keep native 25.12 golang toolchain (1.26+) and exclude incompatible turboacc on 25.12
 
-# Install turboacc plugin
-curl -fsSL https://raw.githubusercontent.com/chenmozhijin/turboacc/luci/add_turboacc.sh -o add_turboacc.sh && bash add_turboacc.sh || {
-    echo "Failed to install turboacc plugin, exiting script." >&2
-    exit 1
-}
-
-# Modify dockerd build dependencies (handle leading tabs/spaces)
+# Modify dockerd build dependencies if cgroupfs-mount is present (handle leading tabs/spaces)
 CONFIG_IN_PATH="feeds/packages/utils/dockerd/Config.in"
-if [ -f "$CONFIG_IN_PATH" ]; then
+if [ -f "$CONFIG_IN_PATH" ] && grep -qE '^[[:space:]]*select PACKAGE_cgroupfs-mount' "$CONFIG_IN_PATH"; then
     echo "Commenting out 'select PACKAGE_cgroupfs-mount' in $CONFIG_IN_PATH..."
     sed -i '/^[[:space:]]*select PACKAGE_cgroupfs-mount/s/^/# /' "$CONFIG_IN_PATH"
 fi
