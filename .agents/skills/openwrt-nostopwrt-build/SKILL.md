@@ -2,7 +2,7 @@
 name: openwrt-nostopwrt-build
 description: >-
   Standardized workflow, conflict resolution, and troubleshooting runbook for
-  preparing and building NostopWrt (OpenWrt 23.05.5 x86_64) in this repository.
+  preparing and building NostopWrt (OpenWrt x86_64) across release branches.
   Use when running openwrt_custom_build.sh, generating .config, resolving
   dnsmasq/dockerd/vermagic issues, speeding up downloads, or running parallel make.
 ---
@@ -18,8 +18,9 @@ OpenWrt from [openwrt_custom_build.sh](../../../openwrt_custom_build.sh).
   ```bash
   bash ./openwrt_custom_build.sh --no-menuconfig
   ```
-- The script clones OpenWrt `v23.05.5` into `$HOME/openwrt` (`OPENWRT_DIR`, removing any previous `$HOME/openwrt`) and copies local packages (`vlmcsd`, `ipv6-helper`, `adbyby`, `luci/*`) from `SCRIPT_DIR`.
-- **Manifest & `vermagic` resilience**: `downloads.openwrt.org` intermittently returns HTTP `503`. The script tries `downloads.openwrt.org` first and falls back to `archive.openwrt.org`, failing fast if `kernel_abi` or `vermagic` is empty so `LINUX_VERMAGIC` never silently degrades to `unknown`.
+- Target version resolution order: `--version <x.y.z>` > `OPENWRT_VERSION` env var > `OPENWRT_VERSION` file in the repository root.
+- The script clones the target OpenWrt tag into `$HOME/openwrt` (`OPENWRT_DIR`, removing any previous `$HOME/openwrt`), links `$OPENWRT_DIR/dl` to `$HOME/openwrt_dl` (`OPENWRT_DL_DIR`) so cached tarballs survive rebuilds, copies local packages (`vlmcsd`, `ipv6-helper`, `adbyby`, `luci/*`) from `SCRIPT_DIR`, and applies `configs/x86_64.seed` + `make defconfig` (unless `--no-seed-config` is passed).
+- **Manifest & `vermagic` resilience**: `downloads.openwrt.org` intermittently returns HTTP `503`. The script tries `downloads.openwrt.org` first and falls back to `archive.openwrt.org`, parsing both `23.05` (`<kver>-<abi>-<hash>`) and `24.10+` (`<kver>~<hash>-r<abi>`) manifest formats, and failing fast if `kernel_abi` or `vermagic` is empty.
 - **`dockerd` dependency patch**: `feeds/packages/utils/dockerd/Config.in` indents `select PACKAGE_cgroupfs-mount` with a leading tab. Any `sed` rule must match `^[[:space:]]*select PACKAGE_cgroupfs-mount`.
 
 ## 2. `.config` Preparation & Package Conflicts

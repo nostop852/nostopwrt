@@ -2,16 +2,24 @@
 
 > **Notice:** Please log in and run this workflow as a normal non-root user.
 
-This repository provides an automated customization and pre-build script for building OpenWrt firmware from the official OpenWrt `v23.05.5` stable branch together with curated third-party packages and LuCI applications.
+This repository provides an automated customization and pre-build script for building OpenWrt firmware from official OpenWrt stable releases together with curated third-party packages and LuCI applications.
+
+---
+
+## Branch & Tag Architecture
+
+- **`main`**: Shared baseline branch containing the parameterized build script, default `x86_64` seed config (`configs/x86_64.seed`), shared AI Skill, and documentation.
+- **`openwrt-YY.MM`** (e.g., `openwrt-23.05`, `openwrt-24.10`, `openwrt-25.12`): Series-specific branches cut from `main`, each tracking its corresponding `OPENWRT_VERSION` and maintaining **a single annotated Tag** pointing to the latest verified official release for that series.
 
 ---
 
 ## Overview
 
-1. **Base Source**: Targets the official OpenWrt `v23.05.5` stable branch (you can adjust the tag in `openwrt_custom_build.sh` if needed).
+1. **Parameterized Base Source**: Reads the target OpenWrt release from `--version <x.y.z>`, `OPENWRT_VERSION` env var, or `OPENWRT_VERSION` file in the repository root.
 2. **Included Packages & Apps**: Bundles `vlmcsd`, `ipv6-helper`, `adbyby`, `luci-theme-argon`, `luci-app-turboacc` (via `turboacc`), updated `golang`, and custom `luci-app-*` modules from public repositories, with menu placement and display adjustments.
-3. **Runtime Compatibility Patch**: Comments out `select PACKAGE_cgroupfs-mount` in `feeds/packages/utils/dockerd/Config.in` and sets the default hostname to `NostopWrt` in `package/base-files/files/bin/config_generate`. (Review or comment out the `dockerd` patch if not needed in your environment.)
-4. **Configuration & Build**: After running `openwrt_custom_build.sh` in an interactive terminal, `make menuconfig` launches automatically so you can select your target/packages, save `.config`, and run `make`.
+3. **Seed `.config` & Persistent `dl/` Cache**: Automatically applies `configs/x86_64.seed` (running `make defconfig` with `dnsmasq` disabled to prevent `dnsmasq-full` clashes) and links `$HOME/openwrt/dl` to `$HOME/openwrt_dl` (`OPENWRT_DL_DIR`) so source tarballs persist across rebuilds.
+4. **Runtime Compatibility Patch**: Comments out `select PACKAGE_cgroupfs-mount` in `feeds/packages/utils/dockerd/Config.in` and sets the default hostname to `NostopWrt` in `package/base-files/files/bin/config_generate`. (Review or comment out the `dockerd` patch if not needed in your environment.)
+5. **Configuration & Build**: After running `openwrt_custom_build.sh` in an interactive terminal, `make menuconfig` launches automatically so you can adjust your target/packages, save `.config`, and run `make`.
 
 ---
 
@@ -33,13 +41,15 @@ make -j"$(nproc)"
 
 ### Non-Interactive / Automated Pre-Build
 
-Use `--no-menuconfig` (or `--skip-menuconfig`) to skip the interactive `make menuconfig` step (also skipped automatically when no TTY is attached):
+Use `--no-menuconfig` (or `--skip-menuconfig`) to skip the interactive `make menuconfig` step (also skipped automatically when no TTY is attached), and optionally override `--version`, `--seed-config`, `--no-seed-config`, or `--dl-dir`:
 
 ```shell
 ./openwrt_custom_build.sh --no-menuconfig
+# Or override version / dl cache:
+./openwrt_custom_build.sh --no-menuconfig --version 23.05.6 --dl-dir "$HOME/openwrt_dl"
 ```
 
-You can then configure `.config` manually (`cd ~/openwrt && make menuconfig`) or programmatically (`make defconfig`) before building.
+When `configs/x86_64.seed` is applied, `make defconfig` is already executed with `dnsmasq` disabled so you can proceed directly to `make download` and `make`.
 
 ---
 
@@ -49,13 +59,13 @@ The build script and repository workflow were audited, tested end-to-end, and en
 
 ### Key Improvements
 
-1. **Portable Paths & Non-Interactive Support**
-   - Replaced fragile relative working-directory assumptions with explicit `SCRIPT_DIR` resolution and `$HOME/openwrt` (`OPENWRT_DIR`) targeting, so `openwrt_custom_build.sh` works reliably regardless of the caller's working directory.
-   - Added `--no-menuconfig` / `--skip-menuconfig` flags, `-h` / `--help` usage output, and automatic non-TTY detection.
+1. **Parameterized Version, Seed Config & Persistent Cache**
+   - Replaced relative working-directory assumptions with `SCRIPT_DIR`, `OPENWRT_DIR` (`$HOME/openwrt`), and `OPENWRT_DL_DIR` (`$HOME/openwrt_dl`), plus `OPENWRT_VERSION` / `--version` parameterization.
+   - Added `configs/x86_64.seed` automatic seeding (`--seed-config` / `--no-seed-config`), `--no-menuconfig` / `--skip-menuconfig` flags, `-h` / `--help` usage output, and automatic non-TTY detection.
 
-2. **Resilient `vermagic` & `kmods` Feed Fetching**
+2. **Resilient Cross-Version `vermagic` & `kmods` Feed Fetching**
    - Fixed silent failures when `downloads.openwrt.org` returns HTTP `503` (Varnish backend unavailable), which previously produced an empty `vermagic` file and caused OpenWrt to fall back to `unknown`.
-   - Added `curl -fsSL` timeouts and automatic fallback from `downloads.openwrt.org` to `archive.openwrt.org`, exiting early if `kernel_abi` or `vermagic` cannot be resolved.
+   - Added `curl -fsSL` timeouts, automatic fallback from `downloads.openwrt.org` to `archive.openwrt.org`, and compatible manifest `kernel` parsing for both `23.05` (`<kver>-<abi>-<hash>`) and `24.10+` (`<kver>~<hash>-r<abi>`).
    - Updated `files/etc/opkg/customfeeds.conf` generation to dynamically use the verified base URL and full `kernel_abi` path.
 
 3. **Fixed `dockerd` `Config.in` Patch**
