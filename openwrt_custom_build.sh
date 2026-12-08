@@ -1,15 +1,35 @@
 #!/bin/bash
 
-WORK_DIR=$(pwd)
-echo "work_dir  $WORK_DIR"
+SKIP_MENUCONFIG=${SKIP_MENUCONFIG:-0}
+for arg in "$@"; do
+    case "$arg" in
+        --no-menuconfig|--skip-menuconfig)
+            SKIP_MENUCONFIG=1
+            ;;
+        -h|--help)
+            echo "Usage: $0 [--no-menuconfig]"
+            echo "  --no-menuconfig  Skip interactive 'make menuconfig' at the end"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            exit 1
+            ;;
+    esac
+done
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OPENWRT_DIR="$HOME/openwrt"
+echo "script_dir  $SCRIPT_DIR"
+echo "openwrt_dir $OPENWRT_DIR"
 
 echo "Enter home directory"
-cd ~ || exit
+cd "$HOME" || exit
 
 # Check if the openwrt folder exists, and if it does, delete it
-if [ -d "openwrt" ]; then
+if [ -d "$OPENWRT_DIR" ]; then
     echo "Detected openwrt folder, deleting..."
-    rm -rf openwrt
+    rm -rf "$OPENWRT_DIR"
     if [ $? -ne 0 ]; then
         echo "Failed to delete openwrt folder, exiting script."
         exit 1
@@ -19,7 +39,7 @@ fi
 
 # Download the official OpenWrt repository
 echo "Downloading the official OpenWrt repository..."
-git clone -b v23.05.5 --single-branch --depth=1 https://github.com/openwrt/openwrt.git
+git clone -b v23.05.5 --single-branch --depth=1 https://github.com/openwrt/openwrt.git "$OPENWRT_DIR"
 
 # Check if the repository was downloaded correctly
 if [ $? -ne 0 ]; then
@@ -28,13 +48,27 @@ if [ $? -ne 0 ]; then
 fi
 echo "OpenWrt repository downloaded successfully."
 
-cd ~/openwrt || exit
+cd "$OPENWRT_DIR" || exit
 # Set magic value
 version="23.05.5"
-manifest_url="https://downloads.openwrt.org/releases/$version/targets/x86/64/openwrt-${version}-x86-64.manifest"
-read kernel_abi vermagic <<< $(curl -s "$manifest_url" | grep "^kernel -" \
-  | awk '{ split($3, a, "-"); print a[1] "-" a[2] "-" a[3], a[3] }')
+kernel_abi=""
+vermagic=""
+kmods_base_url=""
+for base_url in "https://downloads.openwrt.org" "https://archive.openwrt.org"; do
+    manifest_url="${base_url}/releases/${version}/targets/x86/64/openwrt-${version}-x86-64.manifest"
+    read -r kernel_abi vermagic <<< "$(curl -fsSL --connect-timeout 15 --max-time 60 "$manifest_url" | awk '/^kernel - / { split($3, a, "-"); print a[1] "-" a[2] "-" a[3], a[3]; exit }')"
+    if [ -n "$kernel_abi" ] && [ -n "$vermagic" ]; then
+        kmods_base_url="$base_url"
+        break
+    fi
+done
 
+if [ -z "$kernel_abi" ] || [ -z "$vermagic" ]; then
+    echo "Failed to fetch kernel_abi/vermagic from OpenWrt manifest, exiting script." >&2
+    exit 1
+fi
+
+echo "Detected kernel_abi=$kernel_abi vermagic=$vermagic from $kmods_base_url"
 echo "$vermagic" > vermagic
 # Modify the kernel configuration file by commenting out a specific line and adding a new line below it.
 # Comment out the line: grep '=[ym]' $(LINUX_DIR)/.config.set | LC_ALL=C sort | $(MKHASH) md5 > $(LINUX_DIR)/.vermagic
@@ -47,7 +81,7 @@ sed -i "s/^cp \$(TOPDIR)\/vermagic \$(LINUX_DIR)\/.vermagic$/\tcp \$(TOPDIR)\/ve
 # Setting up kmod software source
 mkdir -p files/etc/opkg
 cat > files/etc/opkg/customfeeds.conf <<EOF
-src/gz kmods_custom https://downloads.openwrt.org/releases/$version/targets/x86/64/kmods/$kernel_abi
+src/gz kmods_custom ${kmods_base_url}/releases/$version/targets/x86/64/kmods/$kernel_abi
 EOF
 
 # Prompt completion
@@ -95,14 +129,14 @@ retry_feeds_update
 
 # Remove conflicting apps
 
-# Enter "$WORK_DIR" directory and copy files to source directory
-cd "$WORK_DIR" || exit
-cp -r vlmcsd ~/openwrt/feeds/packages/net/
-cp -r ipv6-helper adbyby ~/openwrt/package/
-cp -r luci/* ~/openwrt/feeds/luci/applications
+# Enter "$SCRIPT_DIR" directory and copy files to source directory
+cd "$SCRIPT_DIR" || exit
+cp -r vlmcsd "$OPENWRT_DIR/feeds/packages/net/"
+cp -r ipv6-helper adbyby "$OPENWRT_DIR/package/"
+cp -r luci/* "$OPENWRT_DIR/feeds/luci/applications/"
 
 # Return to the openwrt directory
-cd ~/openwrt || exit
+cd "$OPENWRT_DIR" || exit
 
 # Remove the lower version of golang
 rm -rf feeds/packages/lang/golang
@@ -122,7 +156,7 @@ curl -sSL https://raw.githubusercontent.com/chenmozhijin/turboacc/luci/add_turbo
 CONFIG_IN_PATH="feeds/packages/utils/dockerd/Config.in"
 # Comment out the line 'select PACKAGE_cgroupfs-mount'
 echo "Commenting out 'select PACKAGE_cgroupfs-mount' in the Config.in file..."
-sed -i '/^select PACKAGE_cgroupfs-mount/s/^/#/' $CONFIG_IN_PATH
+sed -i '/^[[:space:]]*select PACKAGE_cgroupfs-mount/s/^/# /' "$CONFIG_IN_PATH"
 
 # Modify the hostname
 CONFIG_GENERATE="package/base-files/files/bin/config_generate"
@@ -156,8 +190,13 @@ fi
 
 echo "Feeds installation successful, all customizations are complete."
 
-# echo "back work_dir $WORK_DIR"
-# cd "$WORK_DIR" || exit
+# echo "back script_dir $SCRIPT_DIR"
+# cd "$SCRIPT_DIR" || exit
 echo "Starting configuration for build requirements."
-#cp ~/nostopwrt/.config ~/openwrt
-make menuconfig
+#cp "$SCRIPT_DIR/.config" "$OPENWRT_DIR"
+if [ "$SKIP_MENUCONFIG" = "1" ] || [ ! -t 0 ] || [ ! -t 1 ]; then
+    echo "Skipping interactive 'make menuconfig'."
+    echo "Next step: run 'cd $OPENWRT_DIR && make menuconfig' in your terminal to configure and save .config."
+else
+    make menuconfig
+fi
